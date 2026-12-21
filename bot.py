@@ -3,6 +3,7 @@ import re
 from decimal import Decimal
 from getpass import getpass
 
+from telegram import ReplyKeyboardMarkup
 from telegram.error import InvalidToken, TelegramError
 from telegram.ext import Application, MessageHandler, filters
 
@@ -10,14 +11,35 @@ from bill import Notebook
 
 
 HELP = (
-    "Я посчитаю, кто кому должен. Пример для одной встречи:\n"
+    "Я посчитаю, кто кому должен. Начните с кнопки «Мои счета».\n"
+    "Можно также отправлять команды по одной:\n"
     "/bill Кафе — создать или открыть счёт\n"
     "/add Дима Антон Катя — добавить друзей\n"
     "/pay Дима 900 Пицца — разделить на всех\n"
     "/pay Антон 150 Кофе / Катя — только для Кати\n"
     "/list — список покупок\n"
-    "/total — итоговые переводы"
+    "/total — итоговые переводы\n"
+    "/undo — отменить последний расход"
 )
+
+BUTTONS = {
+    "Мои счета": "/bill", "Добавить друзей": "/add",
+    "Записать расход": "/pay", "Список покупок": "/list",
+    "Кто кому должен": "/total", "Отменить расход": "/undo"
+}
+labels = list(BUTTONS)
+MENU = ReplyKeyboardMarkup([labels[:2], labels[2:4], labels[4:]],
+                           resize_keyboard=True)
+
+PROMPTS = {
+    "/bill": "Введите название нового или сохранённого счёта.",
+    "/add": "Введите имена через пробел. Например: Дима Антон Катя",
+    "/pay": "Напишите, кто платил, сумму и покупку.\n"
+            "На всех: Дима 900 Пицца\n"
+            "На двоих: Антон 300 Такси / Антон Катя\n"
+            "На одного: Дима 80 Чай / Катя",
+    "/undo": "Чтобы удалить последнюю запись, отправьте «да»."
+}
 
 
 def money(cents):
@@ -39,13 +61,15 @@ def record(bill, text):
 
 def summary(bill, command):
     lines = ["Участники: " + ", ".join(bill.people)]
+    if not bill.people:
+        return "Нажмите «Добавить друзей» и введите имена."
     if not bill.expenses:
-        return "Покупок пока нет. Добавьте расход через /pay."
+        return lines[0] + "\nПокупок пока нет. Нажмите «Записать расход»."
     if command == "/list":
         for item in bill.expenses:
             names = ", ".join(item.members)
             lines.append(f"{item.title} — {money(item.cents)}")
-            lines.append(f"Платил(а): {item.payer}. Для кого: {names}")
+            lines.append(f"Оплата: {item.payer}. Для кого: {names}")
     else:
         transfers = bill.transfers()
         for debtor, receiver, amount in transfers:
@@ -60,44 +84,95 @@ def summary(bill, command):
 def execute(book, command, value):
     if command == "/bill":
         book.select(value)
-        return "Счёт открыт. Добавьте друзей через /add или расход через /pay."
-    if not book.current:
-        raise ValueError("Сначала создайте счёт. Например: /bill Кафе")
+        bill = book.bills[book.current]
+        if not bill.people:
+            return "Счёт открыт. Нажмите «Добавить друзей»."
+        return "Участники: " + ", ".join(bill.people)
     bill = book.bills[book.current]
     if command == "/add":
         bill.add_people(value.split())
         return "Участники: " + ", ".join(bill.people)
     if command == "/pay":
         record(bill, value)
-        return "Расход записан. " + bill.expenses[-1].title
-    if command in ("/list", "/total"):
-        return summary(bill, command)
-    return HELP
+        item = bill.expenses[-1]
+        return f"Записано: {item.title} — {money(item.cents)}."
+    if command == "/undo":
+        if not bill.expenses:
+            raise ValueError("Нет расходов для отмены.")
+        if value.lower() != "да":
+            return "Запись оставлена без изменений."
+        return "Удалён расход: " + bill.expenses.pop().title
+    return summary(bill, command)
+
+
+def answer(book, state, text):
+    text = BUTTONS.get(text, text)
+    command, _, value = text.partition(" ")
+    if text.startswith("/"):
+        state.clear()
+        if command in ("/start", "/help"):
+            return HELP
+        if command not in BUTTONS.values():
+            return "Неизвестная команда. Нажмите /help."
+        if command != "/bill" and not book.current:
+            return "Сначала нажмите «Мои счета» и введите название."
+        if command == "/pay" and not book.bills[book.current].people:
+            return "Сначала нажмите «Добавить друзей»."
+        if command in PROMPTS and not value:
+            prompt = PROMPTS[command]
+            if command == "/bill" and book.bills:
+                prompt += "\nВаши счета: " + ", ".join(book.bills)
+            if command == "/undo":
+                items = book.bills[book.current].expenses
+                if not items:
+                    return "Нет расходов для отмены."
+                prompt += f"\n{items[-1].title} — {money(items[-1].cents)}"
+            state["command"] = command
+            return prompt
+    elif "command" in state:
+        command = state["command"]
+        value = text
+    else:
+        return "Выберите действие кнопкой или отправьте /help."
+
+    reply = execute(book, command, value)
+    if command in ("/bill", "/add", "/pay", "/undo"):
+        book.save()
+    state.clear()
+    return reply
 
 
 async def message(update, context):
     msg = update.message
     text = " ".join((msg.text or "").split())
-    command, _, value = text.partition(" ")
     try:
         book = Notebook(update.effective_user.id)
-        reply = execute(book, command, value)
-        if command in ("/bill", "/add", "/pay"):
-            book.save()
-        await msg.reply_text(f"Счёт «{book.current}»\n{reply}")
+        reply = answer(book, context.user_data, text)
+        if book.current:
+            reply = f"Счёт «{book.current}»\n{reply}"
     except ValueError as error:
-        await msg.reply_text(str(error))
+        reply = str(error)
+    except OSError:
+        reply = "Ошибка доступа к файлу счёта. Попробуйте ещё раз."
+    for i in range(0, len(reply), 4000):
+        await msg.reply_text(reply[i:i + 4000], reply_markup=MENU)
+
+
+async def connected(app):
+    print(f"Бот работает. Откройте @{app.bot.username} и нажмите /start.")
 
 
 if __name__ == "__main__":
     token = os.getenv("BOT_TOKEN") or getpass("Токен от BotFather: ")
     try:
-        app = Application.builder().token(token.strip()).build()
+        builder = Application.builder().token(token.strip())
+        app = builder.post_init(connected).build()
         private = filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE
         app.add_handler(MessageHandler(private, message))
         print("Подключаюсь к Telegram. Для остановки нажмите Ctrl+C.")
         app.run_polling(bootstrap_retries=2)
     except InvalidToken:
-        raise SystemExit("Неверный токен. Проверьте его в BotFather.")
+        print("Неверный токен. Проверьте его в BotFather.")
+        raise SystemExit(2)
     except TelegramError:
         raise SystemExit("Не удалось подключиться к Telegram.")

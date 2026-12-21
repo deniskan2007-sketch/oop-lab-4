@@ -96,7 +96,7 @@ class Notebook:
 
     def select(self, name):
         if not name or len(name) > 40:
-            raise ValueError("Название счёта должно содержать от 1 до 40 букв.")
+            raise ValueError("Введите название длиной от 1 до 40 символов.")
         for saved in self.bills:
             if name.lower() == saved.lower():
                 self.current = saved

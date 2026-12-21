@@ -30,8 +30,8 @@ class Bill:
     expenses: list = field(default_factory=list)
 
     def add_people(self, names):
-        if not names or any(len(name) > 24 or "/" in name for name in names):
-            raise ValueError("Введите имена через пробел, например Антон Дима.")
+        if not names or any("/" in name or len(name) > 24 for name in names):
+            raise ValueError("Введите имена через пробел. До 24 знаков.")
         all_names = self.people + names
         if len(set(name.lower() for name in all_names)) < len(all_names):
             raise ValueError("Имена повторяются. Используйте разные имена.")

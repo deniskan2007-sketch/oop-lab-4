@@ -48,9 +48,9 @@ def money(cents):
 
 def record(bill, text):
     purchase, slash, names = text.partition("/")
-    parts = purchase.split(maxsplit=2)
+    parts = purchase.strip().split(maxsplit=2)
     if len(parts) != 3:
-        raise ValueError("Укажите плательщика, сумму и покупку: Дима 900 Пицца")
+        raise ValueError("Введите имя, сумму и покупку: Дима 900 Пицца")
     payer, amount, title = parts
     if not re.fullmatch(r"[0-9]{1,9}([.,][0-9]{1,2})?", amount):
         raise ValueError("Введите сумму в рублях, например 250 или 49,90.")
@@ -154,8 +154,11 @@ async def message(update, context):
         reply = str(error)
     except OSError:
         reply = "Ошибка доступа к файлу счёта. Попробуйте ещё раз."
-    for i in range(0, len(reply), 4000):
-        await msg.reply_text(reply[i:i + 4000], reply_markup=MENU)
+    try:
+        for i in range(0, len(reply), 4000):
+            await msg.reply_text(reply[i:i + 4000], reply_markup=MENU)
+    except TelegramError:
+        print("Ответ не доставлен. Проверьте покупки через /list.")
 
 
 async def connected(app):

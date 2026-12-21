@@ -164,39 +164,16 @@ async def message(update, context):
         print("Ответ не доставлен. Проверьте покупки через /list.")
 
 
-def read_token():
-    token = os.getenv("BOT_TOKEN", "").strip()
-    if not token:
-        try:
-            import tkinter as tk
-
-            window = tk.Tk()
-            window.title("Разделение расходов")
-            tk.Label(window, text="Токен от BotFather").pack(pady=8)
-            field = tk.Entry(window, width=54, show="*")
-            field.pack(padx=16)
-
-            def paste():
-                field.delete(0, "end")
-                field.event_generate("<<Paste>>")
-
-            tk.Button(window, text="Вставить", command=paste).pack(pady=5)
-            tk.Button(window, text="Подключиться",
-                      command=window.quit).pack(pady=5)
-            window.bind("<Return>", lambda event: window.quit())
-            window.protocol("WM_DELETE_WINDOW", sys.exit)
-            field.focus_set()
-            window.mainloop()
-            token = field.get()
-            window.destroy()
-        except ImportError:
-            token = getpass("Вставьте токен через Shift+Insert: ")
-        except tk.TclError:
-            token = getpass("Вставьте токен через Shift+Insert: ")
-    token = re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", token).strip()
-    if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]{20,}", token):
-        raise ValueError("Нужен весь токен, включая цифры до двоеточия.")
-    return token
+def read_token(token):
+    while True:
+        if not token:
+            print("Вставьте токен от BotFather через Shift+Insert.")
+            token = getpass("Токен (ввод скрыт): ")
+        token = re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", token).strip()
+        if re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]{20,}", token):
+            return token
+        print("Нужен весь токен, включая цифры до двоеточия.")
+        token = ""
 
 
 async def connected(app):
@@ -212,19 +189,28 @@ async def on_error(update, context):
         print("Ошибка Telegram:", type(context.error).__name__)
 
 
+def run(token):
+    app = Application.builder().token(token).post_init(connected).build()
+    private = filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE
+    app.add_handler(MessageHandler(private, message))
+    app.add_error_handler(on_error)
+    print("Подключаюсь к Telegram…")
+    app.run_polling(allowed_updates=["message"], bootstrap_retries=2,
+                    close_loop=False)
+
+
 if __name__ == "__main__":
-    try:
-        builder = Application.builder().token(read_token())
-        app = builder.post_init(connected).build()
-        private = filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE
-        app.add_handler(MessageHandler(private, message))
-        app.add_error_handler(on_error)
-        print("Подключаюсь к Telegram…")
-        app.run_polling(allowed_updates=["message"], bootstrap_retries=2)
-    except ValueError as error:
-        print(error)
-    except InvalidToken:
-        print("Неверный токен. Проверьте его в BotFather.")
-    except TelegramError as error:
-        print("Не удалось подключиться:", type(error).__name__)
-    input("Нажмите Enter, чтобы закрыть окно.")
+    token = os.getenv("BOT_TOKEN", "")
+    while True:
+        try:
+            run(read_token(token))
+            break
+        except InvalidToken:
+            print("Telegram отклонил токен. Попробуйте ещё раз.")
+            token = ""
+        except TelegramError as error:
+            print("Не удалось подключиться:", type(error).__name__)
+            input("Нажмите Enter, чтобы закрыть окно.")
+            break
+        except (KeyboardInterrupt, EOFError):
+            break

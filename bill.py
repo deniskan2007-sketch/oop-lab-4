@@ -49,3 +49,29 @@ class Bill:
         if not members or len(members) != len(set(members)):
             raise ValueError("Укажите участников расхода без повторов.")
         self.expenses.append(Expense(payer, cents, title, members))
+
+    def balances(self):
+        balance = {name: 0 for name in self.people}
+        for item in self.expenses:
+            balance[item.payer] += item.cents
+            for name, share in item.shares().items():
+                balance[name] -= share
+        return balance
+
+    def transfers(self):
+        balance = self.balances()
+        result = []
+        # Отрицательный остаток — долг, положительный — сумма к возврату.
+        for debtor in self.people:
+            if balance[debtor] >= 0:
+                continue
+            for receiver in self.people:
+                if balance[receiver] <= 0:
+                    continue
+                amount = min(-balance[debtor], balance[receiver])
+                result.append((debtor, receiver, amount))
+                balance[debtor] += amount
+                balance[receiver] -= amount
+                if balance[debtor] == 0:
+                    break
+        return result

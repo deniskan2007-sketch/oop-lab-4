@@ -1,4 +1,9 @@
-from dataclasses import dataclass, field
+import json
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+
+DATA = Path(__file__).with_name("data")
 
 
 @dataclass
@@ -75,3 +80,35 @@ class Bill:
                 if balance[debtor] == 0:
                     break
         return result
+
+
+class Notebook:
+    def __init__(self, user_id):
+        self.file = DATA / f"{user_id}.json"
+        self.current = ""
+        self.bills = {}
+        if self.file.exists():
+            data = json.loads(self.file.read_text(encoding="utf-8"))
+            self.current = data["current"]
+            for name, info in data["bills"].items():
+                items = [Expense(**row) for row in info["expenses"]]
+                self.bills[name] = Bill(info["people"], items)
+
+    def select(self, name):
+        if not name or len(name) > 40:
+            raise ValueError("Название счёта должно содержать от 1 до 40 букв.")
+        for saved in self.bills:
+            if name.lower() == saved.lower():
+                self.current = saved
+                return
+        self.bills[name] = Bill()
+        self.current = name
+
+    def save(self):
+        DATA.mkdir(exist_ok=True)
+        bills = {key: asdict(bill) for key, bill in self.bills.items()}
+        text = json.dumps({"current": self.current, "bills": bills},
+                          ensure_ascii=False)
+        temp = self.file.with_suffix(".tmp")
+        temp.write_text(text, encoding="utf-8")
+        temp.replace(self.file)

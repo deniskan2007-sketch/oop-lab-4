@@ -1,6 +1,7 @@
 #! python3.11
 import os
 import re
+import subprocess
 import sys
 from decimal import Decimal
 from getpass import getpass
@@ -164,15 +165,37 @@ async def message(update, context):
         print("Ответ не доставлен. Проверьте покупки через /list.")
 
 
+def clipboard_text():
+    shell = os.path.join(os.environ["SystemRoot"], "System32",
+                         "WindowsPowerShell", "v1.0", "powershell.exe")
+    command = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+    command += "Get-Clipboard -Raw"
+    return subprocess.check_output(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", command],
+        encoding="utf-8", stderr=subprocess.DEVNULL, timeout=8
+    )
+
+
 def read_token(token):
     while True:
         if not token:
-            print("Вставьте токен от BotFather через Shift+Insert.")
-            token = getpass("Токен (ввод скрыт): ")
+            print("Скопируйте токен или одно сообщение с ним из BotFather.")
+            token = getpass("Enter — взять из буфера обмена. Ввод скрыт: ")
+            if token in ("", "\x16") and sys.platform == "win32":
+                try:
+                    token = clipboard_text()
+                except (OSError, subprocess.SubprocessError):
+                    print("Буфер недоступен. Вставьте токен правой кнопкой.")
+                    token = ""
+                    continue
         token = re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", token).strip()
-        if re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]{20,}", token):
-            return token
-        print("Нужен весь токен, включая цифры до двоеточия.")
+        keys = set(re.findall(r"[0-9]+:[A-Za-z0-9_-]{20,}", token))
+        if len(keys) == 1:
+            return keys.pop()
+        if keys:
+            print("Найдено несколько токенов. Скопируйте один.")
+        else:
+            print("Токен не найден. Скопируйте его с цифрами до двоеточия.")
         token = ""
 
 
